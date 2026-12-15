@@ -5,6 +5,7 @@ import {
   scenarioNames,
   type ScenarioName
 } from "../../src/scenarios/definitions.js";
+import { analyzeEvidence } from "../../src/engine/analyze.js";
 import { runAllScenarios } from "../../src/scenarios/run-all.js";
 import { sha256 } from "../../src/security/digest.js";
 
@@ -52,6 +53,38 @@ describe("the six executable evidence scenarios", () => {
       reasonCode: "PAYMENT_RECEIPT_HAS_NO_RESPONSE_BODY_BINDING"
     });
   });
+
+  it.each([
+    { missing: "http.response", payment: "PROVEN", response: "UNKNOWN" },
+    { missing: "x402.payment-verification", payment: "UNKNOWN", response: "PROVEN" }
+  ])("keeps the remaining evidence independent when $missing is absent", async ({
+    missing, payment, response
+  }) => {
+    const { plan, bundle, report: baseline } = getOutput("valid-synchronous");
+    const partial = {
+      ...bundle,
+      artifacts: bundle.artifacts.filter(artifact => artifact.kind !== missing)
+    };
+    expect(partial.artifacts).toHaveLength(bundle.artifacts.length - 1);
+
+    const report = await analyzeEvidence(plan, partial);
+    const status = (id: string) => report.claims.find(claim => claim.id === id)?.status;
+
+    expect(report.inputs.planDigest).toBe(baseline.inputs.planDigest);
+    expect(report.inputs.bundleDigest).toBe(sha256(partial));
+    expect(report.inputs.bundleDigest).not.toBe(baseline.inputs.bundleDigest);
+    expect(status("payment-verified")).toBe(payment);
+    // A recording double can still attest its own boundary in either case.
+    expect(status("settlement-boundary")).toBe("PROVEN");
+    expect(status("http-response-received")).toBe(response);
+    expect(status("http-status")).toBe(response);
+    expect(status("output-schema")).toBe(response);
+    expect(status("response-bound-to-payment")).toBe("UNKNOWN");
+    expect(status("obligation-fulfilled")).toBe("UNKNOWN");
+    expect(status("onchain-settlement")).toBe("UNKNOWN");
+    expect(report.economicAction).toBe("NOT_EVALUATED");
+  });
+
 
   it("records that x402/Express skips settlement after a handler 500", () => {
     const output = getOutput("handler-500");
